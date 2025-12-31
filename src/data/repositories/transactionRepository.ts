@@ -1,7 +1,7 @@
 import { ITransactionRepository } from "@/domain/repositories/interfaces";
 import { Transaction } from "@/domain/models/transaction";
 import { database } from "@/lib/firebase";
-import { ref, get, push, set, child, remove } from "firebase/database";
+import { ref, get, push, set, child, remove, update } from "firebase/database";
 
 export class RTDBTransactionRepository implements ITransactionRepository {
   private dbRef = ref(database, "transactions");
@@ -20,6 +20,10 @@ export class RTDBTransactionRepository implements ITransactionRepository {
   async createTransaction(transaction: Transaction): Promise<void> {
      const newRef = push(this.dbRef);
      await set(newRef, { ...transaction, id: newRef.key });
+  }
+
+  async updateTransaction(id: string, transaction: Partial<Transaction>): Promise<void> {
+    await update(child(this.dbRef, id), transaction);
   }
 
   async deleteTransaction(id: string): Promise<void> {

@@ -29,6 +29,7 @@ import { Transaction } from "@/domain/models/transaction";
 export interface ITransactionRepository {
   getTransactions(): Promise<Transaction[]>;
   createTransaction(transaction: Transaction): Promise<void>;
+  updateTransaction(id: string, transaction: Partial<Transaction>): Promise<void>;
   deleteTransaction(id: string): Promise<void>;
   getStats(): Promise<{ income: number; expense: number; netProfit: number }>;
 }

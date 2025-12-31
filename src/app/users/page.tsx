@@ -59,7 +59,7 @@ export default function UsersPage() {
                           total += role.feeValue;
                       } else {
                           // Percentage of budget
-                          total += (role.feeValue / 100) * project.budget;
+                          total += (role.feeValue / 100) * (project.info?.contractValue || 0);
                       }
                   }
               });

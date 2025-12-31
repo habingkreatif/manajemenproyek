@@ -10,7 +10,9 @@ import { RTDBDirectorRepository } from "@/data/repositories/directorRepository";
 import { Project } from "@/domain/models/project";
 import { Transaction } from "@/domain/models/transaction";
 import { Director } from "@/domain/models/director";
-import { TrendingUp, Users, ArrowUpRight, ArrowDownRight, ArrowRight } from "lucide-react";
+import { ProjectRequest } from "@/domain/models/request";
+import { RTDBRequestRepository } from "@/data/repositories/requestRepository";
+import { TrendingUp, Users, ArrowUpRight, ArrowDownRight, ArrowRight, Wallet, DollarSign } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect } from "react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell } from 'recharts';
@@ -24,10 +26,12 @@ export default function FinancePage() {
   
 
   const [loading, setLoading] = useState(true);
+  const [payables, setPayables] = useState<ProjectRequest[]>([]);
 
   const projectRepo = new RTDBProjectRepository();
   const transactionRepo = new RTDBTransactionRepository();
   const directorRepo = new RTDBDirectorRepository();
+  const requestRepo = new RTDBRequestRepository();
 
   useEffect(() => {
     loadData();
@@ -35,14 +39,16 @@ export default function FinancePage() {
 
   const loadData = async () => {
     setLoading(true);
-    const [pData, tData, dData] = await Promise.all([
+    const [pData, tData, dData, rData] = await Promise.all([
         projectRepo.getProjects(),
         transactionRepo.getTransactions(),
-        directorRepo.getDirectors()
+        directorRepo.getDirectors(),
+        requestRepo.getAllRequests()
     ]);
     setProjects(pData);
     setTransactions(tData);
     setDirectors(dData);
+    setPayables(rData.filter(r => r.status === 'APPROVED'));
     setLoading(false);
   };
 
@@ -73,7 +79,7 @@ export default function FinancePage() {
           if (role.feeType === "Fixed") {
               fee = role.feeValue;
           } else {
-              fee = (role.feeValue / 100) * project.budget;
+              fee = (role.feeValue / 100) * project.info.contractValue;
           }
           return acc + fee;
       }, 0);
@@ -109,18 +115,25 @@ export default function FinancePage() {
   // BUT "Percentage of Project" is usually a one-time fee or distributed.
   // For estimation sake, let's treat "Role Fees" as TOTAL project commitment.
   // To avoid confusion, we will label it "Total Project Role Fees (Committed)".
-  const visibleProjects = projects.filter(p => p.status === "In Progress" || p.status === "Planning");
+  const visibleProjects = projects.filter(p => p.info.status === "In Progress" || p.info.status === "Planning");
   const totalActiveRoleFees = visibleProjects.reduce((acc, p) => {
        const pRoles = p.roles || [];
        const pFees = pRoles.reduce((rAcc, role) => {
-           let val = role.feeType === "Fixed" ? role.feeValue : (role.feeValue / 100) * p.budget;
+           let val = role.feeType === "Fixed" ? role.feeValue : (role.feeValue / 100) * p.info.contractValue;
            return rAcc + val;
        }, 0);
        return acc + pFees;
   }, 0);
 
 
-  // 4. Chart Data
+  // 4. Burn Rate (Last 30 Days)
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+  const recentExpenses = transactions
+    .filter(t => t.type === "Expense" && new Date(t.date) >= thirtyDaysAgo)
+    .reduce((acc, t) => acc + t.amount, 0);
+
+  // 5. Chart Data
   const chartData = [
     { name: 'Income', amount: totalIncome, fill: '#10b981' }, 
     { name: 'Expense', amount: totalExpense, fill: '#ef4444' }, 
@@ -144,21 +157,41 @@ export default function FinancePage() {
       </div>
 
       {/* --- Key Stats Cards --- */}
-      <div className="grid gap-4 md:grid-cols-4">
-        {/* ... (Keep existing Cards for Net Profit, Income, Expense) ... */}
-         <Card>
+      <div className="grid gap-4 md:grid-cols-4 lg:grid-cols-5">
+        {/* Payables Card (Approved Requests) */}
+        <Card className="border-l-4 border-l-blue-600 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Net Profit</CardTitle>
-            <TrendingUp className={`h-4 w-4 ${netProfit >= 0 ? "text-green-500" : "text-red-500"}`} />
+            <CardTitle className="text-sm font-medium">Payables</CardTitle>
+            <Wallet className="h-4 w-4 text-blue-600" />
           </CardHeader>
           <CardContent>
-            <div className={`text-2xl font-bold ${netProfit >= 0 ? "text-green-600" : "text-red-600"}`}>
-               {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(netProfit)}
+            <div className="text-2xl font-bold text-blue-600">
+              {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(
+                payables.reduce((sum, r) => sum + r.amount, 0)
+              )}
             </div>
-            <p className="text-xs text-muted-foreground">Realized Cashflow</p>
+            <p className="text-xs text-muted-foreground">{payables.length} approved requests</p>
+            <Link href="/finance/payments">
+              <Button variant="outline" size="sm" className="mt-2 w-full">Process Payments</Button>
+            </Link>
           </CardContent>
         </Card>
-        <Card>
+
+        {/* Burn Rate Card */}
+        <Card className="border-l-4 border-l-orange-500 shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Burn Rate (Mo)</CardTitle>
+            <TrendingUp className="h-4 w-4 text-orange-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-orange-600">
+               {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(recentExpenses)}
+            </div>
+            <p className="text-xs text-muted-foreground text-orange-500/80 font-medium">Last 30 days spending</p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-l-4 border-l-green-500 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Total Income</CardTitle>
             <ArrowUpRight className="h-4 w-4 text-green-500" />
@@ -167,29 +200,33 @@ export default function FinancePage() {
             <div className="text-2xl font-bold text-green-600">
                {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(totalIncome)}
             </div>
+            <p className="text-xs text-muted-foreground">Cumulative realized</p>
           </CardContent>
         </Card>
-        <Card>
+
+        <Card className="border-l-4 border-l-red-500 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Total Expenses</CardTitle>
-            <ArrowDownRight className="h-4 w-4 text-red-500" />
+            <CardTitle className="text-sm font-medium">Net Profit</CardTitle>
+            <DollarSign className={`h-4 w-4 ${netProfit >= 0 ? "text-green-500" : "text-red-500"}`} />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-600">
-               {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(totalExpense)}
+            <div className={`text-2xl font-bold ${netProfit >= 0 ? "text-green-600" : "text-red-600"}`}>
+               {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(netProfit)}
             </div>
+            <p className="text-xs text-muted-foreground">Cashflow Profit</p>
           </CardContent>
         </Card>
-         <Card>
+
+         <Card className="border-l-4 border-l-amber-500 shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Base Payroll (Monthly)</CardTitle>
-            <Users className="h-4 w-4 text-blue-500" />
+            <CardTitle className="text-sm font-medium">Payroll Est.</CardTitle>
+            <Users className="h-4 w-4 text-amber-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-blue-600">
+            <div className="text-2xl font-bold text-amber-600">
                {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(totalDirectorBaseSalary)}
             </div>
-            <p className="text-xs text-muted-foreground">Directors Base Salary</p>
+            <p className="text-xs text-muted-foreground">Monthly recurrence</p>
           </CardContent>
         </Card>
       </div>
@@ -272,10 +309,10 @@ export default function FinancePage() {
                     {projectFinancials.map((p) => (
                         <TableRow key={p.id}>
                             <TableCell className="font-medium">
-                                {p.name}
-                                <div className="text-xs text-muted-foreground">{p.status}</div>
+                                {p.info.name}
+                                <div className="text-xs text-muted-foreground">{p.info.status}</div>
                             </TableCell>
-                            <TableCell className="text-right">{new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(p.budget)}</TableCell>
+                            <TableCell className="text-right">{new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(p.info.contractValue)}</TableCell>
                             <TableCell className="text-right text-green-600 underline decoration-dotted decoration-green-300 underline-offset-4">
                                 {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(p.projectIncome)}
                             </TableCell>
@@ -340,7 +377,7 @@ export default function FinancePage() {
                         <p className="text-sm font-medium">Top Earners from Projects:</p>
                         <div className="space-y-2 mt-2">
                            {/* Simple ranking logic can go here if needed, or just list summary */}
-                           {visibleProjects.flatMap(p => (p.roles || []).map(r => ({...r, projectName: p.name, projectBudget: p.budget}))).slice(0, 5).map((r, i) => {
+                           {visibleProjects.flatMap(p => (p.roles || []).map(r => ({...r, projectName: p.info.name, projectBudget: p.info.contractValue}))).slice(0, 5).map((r, i) => {
                                const fee = r.feeType === "Fixed" ? r.feeValue : (r.feeValue / 100) * r.projectBudget;
                                // We need to resolve assignedTo name, but that map is complicated here. 
                                // Let's simplify.

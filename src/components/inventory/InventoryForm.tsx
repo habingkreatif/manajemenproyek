@@ -23,12 +23,12 @@ export function InventoryForm({ initialData, isEditing = false }: InventoryFormP
     initialData || {
       name: "",
       category: "",
-      quantity: 0,
+      stock: 0,
       unit: "pcs",
       minThreshold: 0,
       status: "In Stock",
-      location: "",
-      value: 0,
+      location: "Gudang Pusat",
+      avgPrice: 0,
       lastUpdated: new Date().toISOString().split("T")[0],
     }
   );
@@ -37,7 +37,7 @@ export function InventoryForm({ initialData, isEditing = false }: InventoryFormP
     const { name, value } = e.target;
     setFormData((prev) => ({
       ...prev,
-      [name]: name === "quantity" || name === "minThreshold" || name === "value" ? Number(value) : value,
+      [name]: ["stock", "minThreshold", "avgPrice"].includes(name) ? Number(value) : value,
     }));
   };
 
@@ -70,11 +70,27 @@ export function InventoryForm({ initialData, isEditing = false }: InventoryFormP
             </div>
             <div className="space-y-2">
               <Label htmlFor="category">Category</Label>
-              <Input id="category" name="category" value={formData.category} onChange={handleChange} required />
+              <select
+                id="category"
+                name="category"
+                value={formData.category}
+                onChange={handleChange}
+                required
+                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value="">Select Category</option>
+                <option value="Light Tools">Light Tools</option>
+                <option value="Heavy Equipment">Heavy Equipment</option>
+                <option value="Vehicles & Transportation Equipment">Vehicles & Transportation Equipment</option>
+                <option value="Personal Protective Equipment">Personal Protective Equipment</option>
+                <option value="Office Equipment and Supplies">Office Equipment and Supplies</option>
+                <option value="Construction Materials">Construction Materials</option>
+                <option value="Scrap and Damaged Goods">Scrap and Damaged Goods</option>
+              </select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="quantity">Quantity</Label>
-              <Input id="quantity" name="quantity" type="number" value={formData.quantity} onChange={handleChange} required />
+              <Label htmlFor="stock">Quantity (Stock)</Label>
+              <Input id="stock" name="stock" type="number" value={formData.stock} onChange={handleChange} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="unit">Unit</Label>
@@ -85,8 +101,8 @@ export function InventoryForm({ initialData, isEditing = false }: InventoryFormP
               <Input id="minThreshold" name="minThreshold" type="number" value={formData.minThreshold} onChange={handleChange} required />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="value">Value (Per Unit)</Label>
-              <Input id="value" name="value" type="number" value={formData.value} onChange={handleChange} required />
+              <Label htmlFor="avgPrice">Average Purchase Price</Label>
+              <Input id="avgPrice" name="avgPrice" type="number" value={formData.avgPrice} onChange={handleChange} required />
             </div>
              <div className="space-y-2">
               <Label htmlFor="location">Location</Label>

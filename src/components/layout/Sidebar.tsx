@@ -12,14 +12,18 @@ import {
   Menu,
   Users,
   Receipt,
-  Building2
+  Building2,
+  FileText,
+  Wallet
 } from "lucide-react";
 import { useState } from "react";
 
 const navigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Projects", href: "/projects", icon: Briefcase },
+  { name: "Requests", href: "/requests", icon: FileText },
   { name: "Finance", href: "/finance", icon: DollarSign },
+  { name: "Payables", href: "/finance/payments", icon: Wallet },
   { name: "Transactions", href: "/transactions", icon: Receipt },
   { name: "Warehouse", href: "/warehouse", icon: Package },
   { name: "Organization", href: "/organization", icon: Building2 },

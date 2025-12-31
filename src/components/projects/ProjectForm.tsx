@@ -6,125 +6,74 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Project, ProjectRole } from "@/domain/models/project";
-import { CalendarIcon, Save, Plus, Trash2, Users } from "lucide-react";
+import { Project, createNewProject, RapCategoryKey } from "@/domain/models/project";
+import { Save, Plus, Trash2, Users, Coins, Calculator } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { RTDBProjectRepository } from "@/data/repositories/projectRepository";
-import { RTDBTransactionRepository } from "@/data/repositories/transactionRepository";
-import { Transaction } from "@/domain/models/transaction";
 import { Director } from "@/domain/models/director";
 import { RTDBDirectorRepository } from "@/data/repositories/directorRepository";
 
-
 interface ProjectFormProps {
-  initialData?: Partial<Project>;
+  initialData?: Project;
   isEditing?: boolean;
 }
 
 export function ProjectForm({ initialData, isEditing = false }: ProjectFormProps) {
   const router = useRouter();
   const repo = new RTDBProjectRepository();
-  const txRepo = new RTDBTransactionRepository();
   const directorRepo = new RTDBDirectorRepository();
   
   const [directors, setDirectors] = useState<Director[]>([]);
 
-  const [formData, setFormData] = useState<Partial<Project>>(
-    initialData || {
-      name: "",
-      location: "",
-      budget: 0,
-      startDate: "",
-      endDate: "",
-      status: "Planning",
-      progress: 0,
-      manager: "",
-      description: "",
-      manpower: 0,
-      roles: [],
-      companyIncome: { type: "Percentage", value: 10 } // Default 10%
-    }
-  );
-
-
-
-  const [roles, setRoles] = useState<ProjectRole[]>(initialData?.roles || []);
-
-  // Predefined roles list
-  const ROLE_OPTIONS = [
-    "Project Manager",
-    "Deputy Project Manager",
-    "QHSE",
-    "Office Engineer Manager (OEM)",
-    "Construction Manager (CM)",
-    "Site Engineering Manager (SEM)",
-    "Site Operation Manager (SOM)",
-    "ERP-Cost Control",
-    "Warehouse",
-    "Site Administration Manager (SAM)"
-  ];
+  // Initialize with V2 Structure
+  // IMPORTANT: We cast to 'any' temporarily if initialData is old V1 structure to avoid crash, 
+  // but ideally we should migrate data. Here we assume new projects or manual fix.
+  const [formData, setFormData] = useState<Project>(() => {
+      if (initialData) return initialData;
+      return { id: "new", ...createNewProject() }; 
+  });
 
   useEffect(() => {
     directorRepo.getDirectors().then(setDirectors);
   }, []);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: name === "budget" || name === "progress" || name === "manpower" ? Number(value) : value,
+  const handleInfoChange = (field: keyof Project['info'], value: any) => {
+    setFormData(prev => ({
+        ...prev,
+        info: { ...prev.info, [field]: value }
     }));
   };
 
-  const handleAddRole = () => {
-    setRoles([...roles, { 
-        id: Date.now().toString(), 
-        roleName: ROLE_OPTIONS[0], 
-        assignedTo: "", 
-        feeType: "Percentage", 
-        feeValue: 0 
-    }]);
+  const handleRapChange = (category: RapCategoryKey, value: number) => {
+    setFormData(prev => ({
+        ...prev,
+        rap: {
+            ...prev.rap,
+            [category]: {
+                ...prev.rap[category],
+                planned: value
+            }
+        }
+    }));
   };
 
-  const handleRemoveRole = (id: string) => {
-    setRoles(roles.filter(r => r.id !== id));
+  const calculateTotalRap = () => {
+      if (!formData.rap) return 0;
+      return Object.values(formData.rap).reduce((acc, curr) => acc + (curr.planned || 0), 0);
   };
 
-  const handleRoleChange = (id: string, field: keyof ProjectRole, value: string | number) => {
-    setRoles(roles.map(r => r.id === id ? { ...r, [field]: value } : r));
-  };
-
-  const calculateRoleFee = (role: ProjectRole, projectBudget: number) => {
-      if (role.feeType === "Fixed") return role.feeValue;
-      return (role.feeValue / 100) * projectBudget;
+  const calculateProjectProfit = () => {
+      return (formData.info.contractValue || 0) - calculateTotalRap();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-        const projectData = { ...formData, roles: roles } as Project;
-
         if (isEditing && initialData?.id) {
-            await repo.updateProject(initialData.id, projectData);
+            await repo.updateProject(initialData.id, formData);
         } else {
-            // New project
-            await repo.createProject(projectData);
-            
-            // Auto-create Transaction for Budget
-            if (projectData.budget > 0) {
-                const newTx: Transaction = {
-                    id: `tx-${Date.now()}`,
-                    date: new Date().toISOString().split('T')[0],
-                    type: "Income",
-                    category: "Project Payment",
-                    amount: projectData.budget,
-                    description: `Initial Budget: ${projectData.name}`,
-                    status: "Completed",
-                    relatedProjectId: projectData.id // Note: projectData.id might be empty here if repo generates it.
-                    // Ideally we get the ID back from createProject but for now this is loosely coupled.
-                };
-                await txRepo.createTransaction(newTx);
-            }
+            // Create New
+            await repo.createProject(formData);
         }
         router.push("/projects");
     } catch (error) {
@@ -134,262 +83,193 @@ export function ProjectForm({ initialData, isEditing = false }: ProjectFormProps
   };
 
   return (
-    <Card className="max-w-4xl mx-auto">
+    <Card className="max-w-5xl mx-auto border-t-4 border-t-primary">
       <CardHeader>
-        <CardTitle>{isEditing ? "Edit Project" : "Create New Project"}</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+            {isEditing ? "Edit Project" : "Create New Project"}
+            {isEditing && <span className="text-sm font-normal text-muted-foreground ml-2">ID: {initialData?.id}</span>}
+        </CardTitle>
       </CardHeader>
       <form onSubmit={handleSubmit}>
-        <CardContent className="space-y-6">
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="name">Project Name</Label>
-              <Input
-                id="name"
-                name="name"
-                placeholder="e.g., Grand City Mall Renovation"
-                value={formData.name}
-                onChange={handleChange}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="location">Location</Label>
-              <Input
-                id="location"
-                name="location"
-                placeholder="e.g., Jakarta Selatan"
-                value={formData.location}
-                onChange={handleChange}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="manager">Project Manager</Label>
-              <Input
-                id="manager"
-                name="manager"
-                placeholder="Manager Name"
-                value={formData.manager}
-                onChange={handleChange}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="status">Status</Label>
-              <select
-                id="status"
-                name="status"
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                value={formData.status}
-                onChange={handleChange}
-              >
-                <option value="Planning">Planning</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
-                <option value="On Hold">On Hold</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-3">
-            <div className="space-y-2">
-              <Label htmlFor="budget">Budget (IDR)</Label>
-              <Input
-                id="budget"
-                name="budget"
-                type="number"
-                placeholder="0"
-                value={formData.budget}
-                onChange={handleChange}
-              />
-              {!isEditing && <p className="text-[10px] text-muted-foreground">Will be auto-added to Transactions as Income.</p>}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="manpower">Estimated Manpower</Label>
-              <Input
-                id="manpower"
-                name="manpower"
-                type="number"
-                placeholder="0"
-                value={formData.manpower}
-                onChange={handleChange}
-              />
-            </div>
-            <div className="space-y-2">
-               <Label htmlFor="progress">Progress (%)</Label>
-               <Input
-                 id="progress"
-                 name="progress"
-                 type="number"
-                 min="0"
-                 max="100"
-                 value={formData.progress}
-                 onChange={handleChange}
-               />
-            </div>
-          </div>
+        <CardContent className="space-y-8">
           
-           {/* Company Income Settings */}
-           <div className="grid gap-4 md:grid-cols-2">
-             <div className="space-y-2">
-               <Label>Company Income Type</Label>
-               <select
-                 className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                 value={formData.companyIncome?.type || "Percentage"}
-                 onChange={(e) => {
-                     const newType = e.target.value as "Percentage" | "Fixed";
-                     setFormData(prev => ({
-                        ...prev,
-                        companyIncome: { value: prev.companyIncome?.value || 0, type: newType }
-                     }));
-                 }}
-               >
-                 <option value="Percentage">Percentage of Budget (%)</option>
-                 <option value="Fixed">Fixed Amount (IDR)</option>
-               </select>
-             </div>
-             <div className="space-y-2">
-               <Label>Company Income Value</Label>
-               <Input
-                 type="number"
-                 value={formData.companyIncome?.value || 0}
-                 onChange={(e) => setFormData(prev => ({
-                     ...prev,
-                     companyIncome: { ...prev.companyIncome!, value: Number(e.target.value) }
-                 }))}
-               />
-               <p className="text-[10px] text-muted-foreground">
-                   Est: {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(
-                       formData.companyIncome?.type === "Fixed" 
-                       ? (formData.companyIncome?.value || 0)
-                       : ((formData.companyIncome?.value || 0) / 100) * (formData.budget || 0)
-                   )}
-               </p>
-             </div>
-           </div>
+          {/* SECTION 1: CONTRACT INFO (INCOME) */}
+          <div className="space-y-4">
+              <div className="flex items-center border-b pb-2">
+                  <Coins className="mr-2 h-5 w-5 text-green-600" />
+                  <h3 className="font-semibold text-lg">Contract Information (Omset)</h3>
+              </div>
+              
+              <div className="grid gap-6 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="name">Project Name</Label>
+                  <Input
+                    id="name"
+                    placeholder="e.g., Renovasi Rumah Mewah Pondok Indah"
+                    value={formData.info.name}
+                    onChange={(e) => handleInfoChange("name", e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                    <Label htmlFor="contractValue" className="text-green-700 font-bold">Contract Value (IDR)</Label>
+                    <Input
+                        id="contractValue"
+                        type="number"
+                        className="font-bold text-lg"
+                        placeholder="0"
+                        value={formData.info.contractValue}
+                        onChange={(e) => handleInfoChange("contractValue", Number(e.target.value))}
+                    />
+                     <p className="text-xs text-muted-foreground">Nilai SPK / Omset yang disepakati dengan Owner.</p>
+                </div>
+              </div>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="startDate">Start Date</Label>
-              <div className="relative">
-                <Input
-                  id="startDate"
-                  name="startDate"
-                  type="date"
-                  value={formData.startDate}
-                  onChange={handleChange}
-                />
+              <div className="grid gap-4 md:grid-cols-3">
+                 <div className="space-y-2">
+                    <Label>Location</Label>
+                    <Input 
+                        value={formData.info.location} 
+                        onChange={(e) => handleInfoChange("location", e.target.value)} 
+                    />
+                 </div>
+                 <div className="space-y-2">
+                    <Label>Status</Label>
+                    <select
+                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        value={formData.info.status}
+                        onChange={(e) => handleInfoChange("status", e.target.value)}
+                    >
+                        <option value="Planning">Planning</option>
+                        <option value="In Progress">In Progress</option>
+                        <option value="Completed">Completed</option>
+                        <option value="On Hold">On Hold</option>
+                    </select>
+                 </div>
+                 <div className="space-y-2">
+                    <Label>Manager</Label>
+                    <Input 
+                        value={formData.info.manager} 
+                        onChange={(e) => handleInfoChange("manager", e.target.value)} 
+                    />
+                 </div>
               </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="endDate">End Date</Label>
-              <div className="relative">
-                 <Input
-                  id="endDate"
-                  name="endDate"
-                  type="date"
-                  value={formData.endDate}
-                  onChange={handleChange}
-                />
+
+              <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                      <Label>Start Date</Label>
+                      <Input type="date" value={formData.info.startDate} onChange={(e) => handleInfoChange("startDate", e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                      <Label>End Date</Label>
+                      <Input type="date" value={formData.info.endDate} onChange={(e) => handleInfoChange("endDate", e.target.value)} />
+                  </div>
               </div>
-            </div>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="description">Description (Scope of Work)</Label>
-            <Textarea
-              id="description"
-              name="description"
-              placeholder="Describe the project details..."
-              value={formData.description}
-              onChange={handleChange}
-            />
+          {/* SECTION 2: RAP PLANNER (EXPENSE) */}
+          <div className="space-y-4">
+              <div className="flex items-center justify-between border-b pb-2">
+                  <div className="flex items-center">
+                    <Calculator className="mr-2 h-5 w-5 text-blue-600" />
+                    <h3 className="font-semibold text-lg">RAP (Internal Budget Plan)</h3>
+                  </div>
+                  <div className="text-right">
+                      <span className="text-xs text-muted-foreground block">Total RAP</span>
+                      <span className="font-bold text-lg text-blue-700">
+                          {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(calculateTotalRap())}
+                      </span>
+                  </div>
+              </div>
+
+              <div className="grid gap-6 md:grid-cols-3">
+                 {/* Material */}
+                 <div className="space-y-2 p-3 border rounded-lg bg-slate-50">
+                    <Label className="font-semibold">Material Budget</Label>
+                    <Input 
+                        type="number" 
+                        value={formData.rap.material.planned} 
+                        onChange={(e) => handleRapChange("material", Number(e.target.value))} 
+                    />
+                    <p className="text-[10px] text-muted-foreground">Semen, Besi, Pasir, dll.</p>
+                 </div>
+
+                 {/* Labor */}
+                 <div className="space-y-2 p-3 border rounded-lg bg-slate-50">
+                    <Label className="font-semibold">Labor (Upah)</Label>
+                    <Input 
+                        type="number" 
+                        value={formData.rap.labor.planned} 
+                        onChange={(e) => handleRapChange("labor", Number(e.target.value))} 
+                    />
+                     <p className="text-[10px] text-muted-foreground">Mandor, Tukang, Harian.</p>
+                 </div>
+
+                 {/* Equipment */}
+                 <div className="space-y-2 p-3 border rounded-lg bg-slate-50">
+                    <Label className="font-semibold">Equipment (Alat)</Label>
+                    <Input 
+                        type="number" 
+                        value={formData.rap.equipment.planned} 
+                        onChange={(e) => handleRapChange("equipment", Number(e.target.value))} 
+                    />
+                     <p className="text-[10px] text-muted-foreground">Sewa alat berat, beli alat kecil.</p>
+                 </div>
+
+                 {/* Subcon */}
+                 <div className="space-y-2 p-3 border rounded-lg bg-slate-50">
+                    <Label className="font-semibold">Subcontractor</Label>
+                    <Input 
+                        type="number" 
+                        value={formData.rap.subcon.planned} 
+                        onChange={(e) => handleRapChange("subcon", Number(e.target.value))} 
+                    />
+                     <p className="text-[10px] text-muted-foreground">Pekerjaan borongan ke pihak ke-3.</p>
+                 </div>
+
+                 {/* Overhead */}
+                 <div className="space-y-2 p-3 border rounded-lg bg-slate-50">
+                    <Label className="font-semibold">Overhead Lapangan</Label>
+                    <Input 
+                        type="number" 
+                        value={formData.rap.overhead.planned} 
+                        onChange={(e) => handleRapChange("overhead", Number(e.target.value))} 
+                    />
+                     <p className="text-[10px] text-muted-foreground">Listrik, Air, Makan, Mess.</p>
+                 </div>
+
+                 {/* Contingency */}
+                 <div className="space-y-2 p-3 border rounded-lg bg-slate-50">
+                    <Label className="font-semibold">Contingency (Darurat)</Label>
+                    <Input 
+                        type="number" 
+                        value={formData.rap.contingency.planned} 
+                        onChange={(e) => handleRapChange("contingency", Number(e.target.value))} 
+                    />
+                     <p className="text-[10px] text-muted-foreground">Dana tak terduga.</p>
+                 </div>
+              </div>
           </div>
 
-          {/* Dynamic Roles Section */}
-          <div className="space-y-4 pt-4 border-t">
-            <div className="flex items-center justify-between">
-                <Label className="text-lg font-semibold flex items-center">
-                    <Users className="mr-2 h-4 w-4" /> Project Team Roles
-                </Label>
-                <Button type="button" size="sm" variant="outline" onClick={handleAddRole}>
-                    <Plus className="h-4 w-4 mr-2" /> Add Role
-                </Button>
-            </div>
-            
-            {roles.length === 0 && <p className="text-sm text-muted-foreground italic">No specific roles added yet.</p>}
-
-            <div className="space-y-3">
-                {roles.map((role, index) => (
-                    <div key={role.id} className="grid grid-cols-12 gap-2 items-start border p-3 rounded-md bg-muted/20">
-                        <div className="col-span-3">
-                            <Label className="text-xs">Role</Label>
-                            <select
-                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                value={role.roleName}
-                                onChange={(e) => handleRoleChange(role.id, "roleName", e.target.value)}
-                            >
-                                {ROLE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-                            </select>
-                        </div>
-                        <div className="col-span-3">
-                            <Label className="text-xs">Assigned To</Label>
-                            <select
-                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                value={role.assignedTo || ""}
-                                onChange={(e) => handleRoleChange(role.id, "assignedTo", e.target.value)}
-                            >
-                                <option value="">Select Personnel</option>
-                                {directors.map(d => <option key={d.id} value={d.id}>{d.name} ({d.position})</option>)}
-                            </select>
-                        </div>
-                        <div className="col-span-2">
-                             <Label className="text-xs">Fee Type</Label>
-                             <select
-                                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                value={role.feeType}
-                                onChange={(e) => handleRoleChange(role.id, "feeType", e.target.value)}
-                            >
-                                <option value="Percentage">Percentage (%)</option>
-                                <option value="Fixed">Fixed Amount</option>
-                            </select>
-                        </div>
-                        <div className="col-span-3">
-                            <Label className="text-xs">Value</Label>
-                             <div className="flex gap-2 items-center">
-                                <Input 
-                                    type="number"
-                                    value={role.feeValue} 
-                                    onChange={(e) => handleRoleChange(role.id, "feeValue", Number(e.target.value))}
-                                    placeholder="0"
-                                    className="h-9"
-                                />
-                                {role.feeType === "Percentage" && <span className="text-sm font-bold">%</span>}
-                            </div>
-                            <p className="text-[10px] text-muted-foreground mt-1">
-                                Est: {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(calculateRoleFee(role, formData.budget || 0))}
-                            </p>
-                        </div>
-                        <div className="col-span-1 pt-6 text-center">
-                             <Button type="button" variant="ghost" size="icon" onClick={() => handleRemoveRole(role.id)}>
-                                <Trash2 className="h-4 w-4 text-red-500" />
-                             </Button>
-                        </div>
-                    </div>
-                ))}
-            </div>
+          {/* PROFIT ESTIMATION */}
+          <div className="bg-muted/30 p-4 rounded-lg flex items-center justify-between border">
+               <div>
+                   <h4 className="font-semibold">Estimated Gross Profit</h4>
+                   <p className="text-xs text-muted-foreground">Contract Value - Total RAP</p>
+               </div>
+               <div className={`text-2xl font-bold ${calculateProjectProfit() >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                   {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(calculateProjectProfit())}
+               </div>
           </div>
 
         </CardContent>
-        <CardFooter className="flex justify-end gap-4">
+        <CardFooter className="flex justify-end gap-4 bg-muted/10 py-4">
           <Button variant="outline" type="button" onClick={() => router.back()}>
             Cancel
           </Button>
-          <Button type="submit">
+          <Button type="submit" size="lg">
             <Save className="h-4 w-4 mr-2" />
-            {isEditing ? "Save Changes" : "Create Project"}
+            {isEditing ? "Save Changes" : "Start Project"}
           </Button>
         </CardFooter>
       </form>

@@ -1,33 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Project, ProjectRole } from "@/domain/models/project";
+import { Project, RapCategoryKey, RapCategoryStats } from "@/domain/models/project";
 import { Director } from "@/domain/models/director";
 import { RTDBProjectRepository } from "@/data/repositories/projectRepository";
 import { RTDBDirectorRepository } from "@/data/repositories/directorRepository";
 import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Pencil, Trash2, ArrowLeft, Calendar, MapPin, Users, DollarSign, Briefcase, CheckCircle2, XCircle } from "lucide-react";
+import { Pencil, Trash2, ArrowLeft, Calendar, MapPin, Users, DollarSign, PieChart, PlusCircle, Wallet, Hammer, Truck, HardHat } from "lucide-react";
 import Link from "next/link";
-import { ConfirmDialog, Modal } from "@/components/ui/modal";
-import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
-import { Plus } from "lucide-react";
-import { getCompensationRule } from "@/constants/compensation";
-
-const STANDARD_ROLES = [
-    "Project Manager",
-    "Deputy Project Manager",
-    "QHSE",
-    "Office Engineer Manager (OEM)",
-    "Construction Manager (CM)",
-    "Site Engineering Manager (SEM)",
-    "Site Operation Manager (SOM)",
-    "ERP-Cost Control",
-    "Warehouse",
-    "Site Administration Manager (SAM)"
-];
+import { ConfirmDialog } from "@/components/ui/modal";
+import { Progress } from "@/components/ui/progress";
 
 export default function ProjectDetailPage() {
   const params = useParams();
@@ -36,15 +20,6 @@ export default function ProjectDetailPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [directors, setDirectors] = useState<Director[]>([]);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
-  
-  // Quick Assign State
-  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
-  const [selectedRoleForAssign, setSelectedRoleForAssign] = useState<{
-      roleName: string;
-      assignedTo: string;
-      feeType: "Percentage" | "Fixed";
-      feeValue: number;
-  } | null>(null);
   
   const repo = new RTDBProjectRepository();
   const directorRepo = new RTDBDirectorRepository();
@@ -62,7 +37,10 @@ export default function ProjectDetailPage() {
   }, [id]);
 
   if (!project) {
-    return <div className="p-10 text-center">Loading project details...</div>;
+    return <div className="p-10 text-center flex flex-col items-center justify-center min-h-[50vh]">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mb-4"></div>
+        <p className="text-muted-foreground">Loading project controller...</p>
+    </div>;
   }
 
   const handleDelete = async () => {
@@ -70,77 +48,57 @@ export default function ProjectDetailPage() {
     router.push("/projects");
   };
 
-  const getRoleAssignment = (roleName: string) => {
-      return project.roles?.find(r => r.roleName === roleName);
+  // Safe Accessors for V2 Data
+  const info = project.info || {};
+  const rap = project.rap || {};
+
+  // Calculations
+  const totalPlanned = Object.values(rap).reduce((acc, curr) => acc + (curr?.planned || 0), 0);
+  const totalCommitted = Object.values(rap).reduce((acc, curr) => acc + (curr?.committed || 0), 0);
+  const totalRealized = Object.values(rap).reduce((acc, curr) => acc + (curr?.realized || 0), 0);
+  
+  const grossProfit = (info.contractValue || 0) - totalRealized;
+  const projectedProfit = (info.contractValue || 0) - totalPlanned;
+
+  const getCategoryIcon = (key: RapCategoryKey) => {
+      switch(key) {
+          case 'material': return <Hammer className="h-4 w-4" />;
+          case 'labor': return <HardHat className="h-4 w-4" />;
+          case 'equipment': return <Truck className="h-4 w-4" />;
+          case 'subcon': return <Users className="h-4 w-4" />;
+          case 'overhead': return <Wallet className="h-4 w-4" />;
+          case 'contingency': return <PieChart className="h-4 w-4" />;
+          default: return <DollarSign className="h-4 w-4" />;
+      }
   };
 
-  const getDirectorName = (directorId?: string) => {
-      if (!directorId) return null;
-      return directors.find(d => d.id === directorId);
-  };
-
-  // Company Income Calculation
-  const companyIncomeValue = project.companyIncome?.type === "Fixed" 
-      ? project.companyIncome.value 
-      : ((project.companyIncome?.value || 0) / 100) * project.budget;
-
-  const openAssignModal = (roleName: string) => {
-      const existing = getRoleAssignment(roleName);
-      const rule = getCompensationRule(roleName);
-      
-      setSelectedRoleForAssign({
-          roleName: roleName,
-          assignedTo: existing?.assignedTo || "",
-          feeType: existing?.feeType || "Percentage",
-          feeValue: existing?.feeValue || (rule ? rule.percentage * 100 : 0) // Convert 0.15 to 15 if needed, or keep as is? User said 0.15%, usually means 0.15. But input type number usually expects the 15 for 15%.
-          // Let's assume the user input is "15" for 15%.
-          // In my constants I wrote 0.150 for 0.150%. Wait, 0.150% is 0.0015. 
-          // Re-reading user request: "0.150% X (NILAI KONTRAK)". 
-          // If contract is 100,000, 0.150% is 150. 
-          // If the constant says percentage: 0.150, I should probably use that directly if the input expects percentage value.
-      });
-      setIsAssignModalOpen(true);
-  };
-
-  const handleSaveRole = async () => {
-      if (!project || !selectedRoleForAssign) return;
-
-      // Create new role object
-      const newRole: ProjectRole = {
-          id: getRoleAssignment(selectedRoleForAssign.roleName)?.id || Date.now().toString(),
-          roleName: selectedRoleForAssign.roleName,
-          assignedTo: selectedRoleForAssign.assignedTo,
-          feeType: selectedRoleForAssign.feeType,
-          feeValue: selectedRoleForAssign.feeValue
-      };
-
-      // Filter out old role entry if exists
-      const otherRoles = project.roles?.filter(r => r.roleName !== selectedRoleForAssign.roleName) || [];
-      const updatedRoles = [...otherRoles, newRole];
-
-      // Optimistic Update
-      const updatedProject = { ...project, roles: updatedRoles };
-      setProject(updatedProject);
-      setIsAssignModalOpen(false);
-
-      // Save to Repo
-      // Note: We need to verify if repo.updateProject works with partial updates or needs full object.
-      // Based on previous code, it takes full object usually.
-      await repo.updateProject(project.id, updatedProject);
+  const getCategoryLabel = (key: RapCategoryKey) => {
+      return key.charAt(0).toUpperCase() + key.slice(1);
   };
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="space-y-8 animate-in fade-in duration-500 pb-10">
+      {/* 1. HEADER & ACTIONS */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-6">
         <div className="flex items-center gap-4">
             <Button variant="outline" size="icon" onClick={() => router.back()}>
             <ArrowLeft className="h-4 w-4" />
             </Button>
             <div>
-                <h1 className="text-3xl font-bold tracking-tight">{project.name}</h1>
-                <div className="flex items-center gap-2 text-muted-foreground mt-1">
-                    <MapPin className="h-3 w-3" /> {project.location}
+                <div className="flex items-center gap-2">
+                    <h1 className="text-3xl font-bold tracking-tight">{info.name}</h1>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+                        info.status === 'In Progress' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                        info.status === 'Completed' ? 'bg-green-50 text-green-700 border-green-200' :
+                        'bg-gray-50 text-gray-700 border-gray-200'
+                    }`}>
+                        {info.status}
+                    </span>
+                </div>
+                <div className="flex items-center gap-4 text-muted-foreground mt-1 text-sm">
+                    <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {info.location}</span>
+                    <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> {info.startDate || "TBD"} - {info.endDate || "TBD"}</span>
+                    <span className="flex items-center gap-1"><Users className="h-3 w-3" /> Mgr: {info.manager || "-"}</span>
                 </div>
             </div>
         </div>
@@ -148,162 +106,155 @@ export default function ProjectDetailPage() {
         <div className="flex gap-2">
             <Link href={`/projects/${id}/edit`}>
                 <Button variant="outline">
-                    <Pencil className="mr-2 h-4 w-4" /> Edit Configuration
+                    <Pencil className="mr-2 h-4 w-4" /> Edit Config
                 </Button>
             </Link>
-            <Button variant="destructive" onClick={() => setIsDeleteModalOpen(true)}>
-                <Trash2 className="mr-2 h-4 w-4" /> Delete
+            <Button variant="destructive" size="icon" onClick={() => setIsDeleteModalOpen(true)}>
+                <Trash2 className="h-4 w-4" />
             </Button>
         </div>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {/* Detail Card */}
-        <Card className="lg:col-span-2">
-            <CardHeader>
-                <CardTitle>Project Overview</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6">
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-                     <div className="space-y-1">
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                            <Briefcase className="h-4 w-4" /> Status
-                        </div>
-                        <div className="font-medium">
-                            <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                                project.status === "Completed" ? "bg-green-100 text-green-800" :
-                                project.status === "In Progress" ? "bg-blue-100 text-blue-800" :
-                                "bg-yellow-100 text-yellow-800"
-                            }`}>
-                                {project.status}
-                            </span>
-                        </div>
-                    </div>
-                    <div className="space-y-1">
-                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                            <Calendar className="h-4 w-4" /> Timeline
-                        </div>
-                        <div className="font-medium text-sm">
-                            {project.startDate} <span className="text-muted-foreground">to</span> {project.endDate}
-                        </div>
-                    </div>
-                     <div className="space-y-1">
-                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                            <DollarSign className="h-4 w-4" /> Budget
-                        </div>
-                        <div className="font-medium text-green-700">
-                             {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(project.budget)}
-                        </div>
-                    </div>
-                     <div className="space-y-1">
-                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                            <Users className="h-4 w-4" /> Manpower
-                        </div>
-                        <div className="font-medium">
-                            {project.manpower || 0} Personnel
-                        </div>
-                    </div>
-                </div>
+      {/* 2. HIGH LEVEL METRICS */}
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          <Card className="bg-slate-900 text-white border-none shadow-xl">
+              <CardContent className="p-6">
+                  <div className="text-xs text-slate-400 font-medium mb-1">Contract Value (Omset)</div>
+                  <div className="text-2xl font-bold">
+                      {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(info.contractValue || 0)}
+                  </div>
+                  <div className="mt-4 pt-4 border-t border-slate-700 flex justify-between text-xs">
+                       <span className="text-slate-400">Projected Profit</span>
+                       <span className={projectedProfit >= 0 ? "text-green-400" : "text-red-400"}>
+                           {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(projectedProfit)}
+                       </span>
+                  </div>
+              </CardContent>
+          </Card>
+          
+          <Card>
+              <CardContent className="p-6">
+                  <div className="text-xs text-muted-foreground font-medium mb-1">Total RAP (Budget Plan)</div>
+                  <div className="text-2xl font-bold text-blue-700">
+                      {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(totalPlanned)}
+                  </div>
+                  <div className="mt-4 pt-4 border-t flex justify-between text-xs">
+                      <span>Consumed (Realized)</span>
+                      <span className="font-medium text-foreground">
+                          {((totalRealized / totalPlanned) * 100 || 0).toFixed(1)}%
+                      </span>
+                  </div>
+              </CardContent>
+          </Card>
 
-                <div className="space-y-2">
-                    <div className="flex justify-between text-sm">
-                        <span className="font-medium">Progress Completion</span>
-                        <span className="text-muted-foreground">{project.progress}%</span>
-                    </div>
-                    <div className="h-3 w-full rounded-full bg-secondary">
-                        <div className="h-full rounded-full bg-primary transition-all duration-1000" style={{ width: `${project.progress}%` }} />
-                    </div>
-                </div>
-                
-                <div className="bg-muted/30 p-4 rounded-lg">
-                    <h4 className="text-sm font-semibold mb-1">Scope of Work</h4>
-                    <p className="text-sm text-muted-foreground leading-relaxed">
-                        {project.description || "No description provided."}
-                    </p>
-                </div>
-            </CardContent>
-        </Card>
+          <Card>
+              <CardContent className="p-6">
+                  <div className="text-xs text-muted-foreground font-medium mb-1">Committed Cost (Locked)</div>
+                  <div className="text-2xl font-bold text-orange-600">
+                      {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(totalCommitted)}
+                  </div>
+                  <div className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                      Waiting for Payment
+                  </div>
+              </CardContent>
+          </Card>
 
-        {/* Financial & Company Income Card */}
-        <Card>
-            <CardHeader>
-                <CardTitle>Financial & Income</CardTitle>
-                <CardDescription>Company margins and projected stats</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-                <div className="p-4 border rounded-lg bg-green-50/50 dark:bg-green-950/10">
-                    <div className="text-sm font-medium text-muted-foreground mb-1">Company Income Target</div>
-                    <div className="text-2xl font-bold text-green-700 dark:text-green-500">
-                        {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(companyIncomeValue)}
-                    </div>
-                    <div className="text-xs text-muted-foreground mt-1">
-                        {project.companyIncome?.type === "Fixed" 
-                            ? "Fixed Amount" 
-                            : `${project.companyIncome?.value || 0}% of Total Budget`}
-                    </div>
-                </div>
-            </CardContent>
-        </Card>
+          <Card>
+              <CardContent className="p-6">
+                  <div className="text-xs text-muted-foreground font-medium mb-1">Realized Cost (Paid)</div>
+                  <div className="text-2xl font-bold text-green-600">
+                      {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(totalRealized)}
+                  </div>
+                  <div className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                      Cash Out
+                  </div>
+              </CardContent>
+          </Card>
       </div>
 
-      {/* Organizational Structure / Roles Grid */}
+      {/* 3. RAP CONTROL CENTER (Budget is Law) */}
       <div>
-        <h2 className="text-2xl font-bold tracking-tight mb-4">Organizational Structure</h2>
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {STANDARD_ROLES.map((roleName) => {
-                const assignment = getRoleAssignment(roleName);
-                const director = getDirectorName(assignment?.assignedTo);
-                const isAssigned = !!director;
+          <div className="flex items-center justify-between mb-4">
+             <h2 className="text-xl font-bold flex items-center gap-2">
+                 <Wallet className="h-5 w-5 text-primary" /> RAP Control Center
+             </h2>
+             <Link href={`/requests/create?projectId=${project.id}`}>
+                 <Button className="gap-2">
+                     <PlusCircle className="h-4 w-4" /> New Request
+                 </Button>
+             </Link>
+          </div>
+          
+          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+              {(Object.keys(rap) as RapCategoryKey[]).map((key) => {
+                  const stats = rap[key];
+                  const planned = stats.planned || 0;
+                  const committed = stats.committed || 0;
+                  const realized = stats.realized || 0;
+                  const available = planned - committed;
+                  const committedPct = planned > 0 ? (committed / planned) * 100 : 0;
+                  const realizedPct = planned > 0 ? (realized / planned) * 100 : 0;
 
-                return (
-                    <Card key={roleName} className={`border-l-4 ${isAssigned ? "border-l-green-500" : "border-l-red-300 bg-red-50/10"}`}>
-                        <CardHeader className="pb-2">
-                            <CardTitle className="text-sm font-bold tracking-wide leading-tight min-h-[40px] flex items-center justify-between">
-                                <span className="uppercase">{roleName}</span>
-                                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => openAssignModal(roleName)}>
-                                    {isAssigned ? <Pencil className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                                </Button>
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="space-y-3">
-                                <div className="flex items-center gap-2">
-                                    {isAssigned ? (
-                                        <CheckCircle2 className="h-4 w-4 text-green-500" />
-                                    ) : (
-                                        <XCircle className="h-4 w-4 text-red-400" />
-                                    )}
-                                    <span className={`text-sm font-medium ${isAssigned ? "" : "text-muted-foreground italic"}`}>
-                                        {director ? director.name : "Unassigned"}
-                                    </span>
-                                </div>
-                                {isAssigned && assignment && (
-                                    <div className="pt-2 border-t text-xs">
-                                        <div className="flex justify-between text-muted-foreground mb-1">
-                                            <span>Fee Type:</span>
-                                            <span>{assignment.feeType}</span>
-                                        </div>
-                                         <div className="flex justify-between font-medium">
-                                            <span>Est. Fee:</span>
-                                            <span>
-                                                {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(
-                                                    assignment.feeType === "Fixed" ? assignment.feeValue : (assignment.feeValue / 100) * project.budget
-                                                )}
-                                            </span>
-                                        </div>
-                                    </div>
-                                )}
-                                {!isAssigned && (
-                                    <div className="pt-2 border-t text-xs text-red-400 italic">
-                                        Action required: Assign personnel
-                                    </div>
-                                )}
-                            </div>
-                        </CardContent>
-                    </Card>
-                );
-            })}
-        </div>
+                  return (
+                      <Card key={key} className={`border-l-4 ${available < 0 ? "border-l-red-500" : "border-l-blue-500"}`}>
+                          <CardHeader className="pb-2">
+                              <CardTitle className="text-base flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                      <div className="p-2 bg-muted rounded-md">{getCategoryIcon(key)}</div>
+                                      {getCategoryLabel(key)}
+                                  </div>
+                                  <span className="text-xs text-muted-foreground bg-muted px-2 py-1 rounded">
+                                      RAP
+                                  </span>
+                              </CardTitle>
+                          </CardHeader>
+                          <CardContent className="space-y-4 pt-2">
+                              {/* Planned */}
+                              <div className="flex justify-between items-baseline">
+                                  <span className="text-xs text-muted-foreground">Planning Limit</span>
+                                  <span className="font-bold text-sm">
+                                      {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(planned)}
+                                  </span>
+                              </div>
+
+                              {/* Progress Bars */}
+                              <div className="space-y-1">
+                                  <div className="flex justify-between text-xs">
+                                      <span className="text-orange-600 font-medium">Committed ({committedPct.toFixed(0)}%)</span>
+                                      <span className="text-orange-700">
+                                            {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(committed)}
+                                      </span>
+                                  </div>
+                                  <Progress value={committedPct} className="h-2 bg-slate-100" indicatorClassName={committedPct > 100 ? "bg-red-500" : "bg-orange-400"} />
+                              </div>
+
+                              <div className="space-y-1">
+                                  <div className="flex justify-between text-xs">
+                                      <span className="text-green-600 font-medium">Realized ({realizedPct.toFixed(0)}%)</span>
+                                      <span className="text-green-700">
+                                            {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(realized)}
+                                      </span>
+                                  </div>
+                                  <Progress value={realizedPct} className="h-2 bg-slate-100" indicatorClassName="bg-green-500" />
+                              </div>
+
+                              {/* Footer: Available */}
+                              <div className="pt-4 border-t mt-2">
+                                  <div className="flex justify-between items-center">
+                                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Budget Available</span>
+                                      <span className={`font-bold text-lg ${available < 0 ? "text-red-600" : "text-blue-700"}`}>
+                                           {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(available)}
+                                      </span>
+                                  </div>
+                                  {available < 0 && (
+                                      <p className="text-[10px] text-red-500 text-right mt-1 font-bold animate-pulse">OVERBUDGET!</p>
+                                  )}
+                              </div>
+                          </CardContent>
+                      </Card>
+                  );
+              })}
+          </div>
       </div>
 
       <ConfirmDialog 
@@ -314,90 +265,6 @@ export default function ProjectDetailPage() {
         description="Are you sure you want to delete this project? This action cannot be undone."
         variant="destructive"
       />
-      <Modal
-        isOpen={isAssignModalOpen}
-        onClose={() => setIsAssignModalOpen(false)}
-        title={`Assign Role: ${selectedRoleForAssign?.roleName}`}
-      >
-          {selectedRoleForAssign && (
-            <div className="space-y-4">
-                <div className="space-y-2">
-                    <Label>Assign Personnel</Label>
-                    <select
-                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        value={selectedRoleForAssign.assignedTo}
-                        onChange={(e) => {
-                            const directorId = e.target.value;
-                            const director = directors.find(d => d.id === directorId);
-                            let newFee = selectedRoleForAssign.feeValue;
-                            
-                            // If director has custom fee percentage, use it (converted to what the input expects, likely just the number e.g. 0.15)
-                            // Wait, earlier I assumed input expects "15" for 15%. 
-                            // But my Director form saves '0.15' as 0.15. 
-                            // So if I want to display it as '15' in a percentage input that implies %, I need to multiply by 100.
-                            // OR if I am consistent, I keep it as decimal. 
-                            // Let's stick to: The "Value" input for Percentage type expects a raw number.
-                            // If I used `rule.percentage * 100` before, I should continue that pattern.
-                            
-                            // Revert to standard rule
-                            const rule = getCompensationRule(selectedRoleForAssign.roleName);
-                            newFee = rule ? rule.percentage * 100 : 0;
-                            
-                            setSelectedRoleForAssign({
-                                ...selectedRoleForAssign, 
-                                assignedTo: directorId,
-                                feeValue: newFee
-                            });
-                        }}
-                    >
-                        <option value="">Select Director/Staff</option>
-                        {directors.map(d => (
-                            <option key={d.id} value={d.id}>
-                                {d.name} ({d.positions?.join(", ") || "Unassigned"})
-                            </option>
-                        ))}
-                    </select>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                     <div className="space-y-2">
-                        <Label>Fee Type</Label>
-                        <select
-                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                            value={selectedRoleForAssign.feeType}
-                            onChange={(e) => setSelectedRoleForAssign({...selectedRoleForAssign, feeType: e.target.value as "Percentage" | "Fixed"})}
-                        >
-                            <option value="Percentage">Percentage (%)</option>
-                            <option value="Fixed">Fixed (IDR)</option>
-                        </select>
-                    </div>
-                     <div className="space-y-2">
-                        <Label>Value</Label>
-                        <div className="relative">
-                            <Input 
-                                type="number" 
-                                value={selectedRoleForAssign.feeValue}
-                                onChange={(e) => setSelectedRoleForAssign({...selectedRoleForAssign, feeValue: Number(e.target.value)})}
-                            />
-                            {selectedRoleForAssign.feeType === "Percentage" && (
-                                <span className="absolute right-3 top-2.5 text-xs font-bold text-muted-foreground">%</span>
-                            )}
-                        </div>
-                    </div>
-                </div>
-                 <div className="pt-2 text-right">
-                    <p className="text-xs text-muted-foreground mb-4">
-                        Estimated Fee: {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR" }).format(
-                             selectedRoleForAssign.feeType === "Fixed" 
-                             ? selectedRoleForAssign.feeValue 
-                             : (selectedRoleForAssign.feeValue / 100) * project.budget
-                        )}
-                    </p>
-                    <Button onClick={handleSaveRole}>Save Assignment</Button>
-                </div>
-            </div>
-          )}
-      </Modal>
-
     </div>
   );
 }

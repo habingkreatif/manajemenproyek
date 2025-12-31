@@ -30,9 +30,8 @@ export default function DashboardPage() {
   }, []);
 
   const totalProjects = projects.length;
-  const activeManpower = projects.reduce((acc, curr) => acc + (curr.manpower || 0), 0);
-  // Revenue here is just mock or sum of budgets? Let's say sum of budgets for now.
-  const totalRevenue = projects.reduce((acc, curr) => acc + curr.budget, 0);
+  // Revenue here is sum of contract values.
+  const totalRevenue = projects.reduce((acc, curr) => acc + (curr.info?.contractValue || 0), 0);
 
   const stats = [
     {
@@ -42,10 +41,10 @@ export default function DashboardPage() {
       icon: Briefcase,
     },
     {
-      title: "Active Manpower",
-      value: activeManpower.toString(),
-      change: "+12 new hires",
-      icon: Users,
+      title: "Active Projects",
+      value: projects.filter(p => p.info?.status === "In Progress").length.toString(),
+      change: "Currently running",
+      icon: Activity,
     },
     {
       title: "Total Budget",
@@ -109,23 +108,23 @@ export default function DashboardPage() {
               <TableBody>
                 {recentProjects.map((project) => (
                   <TableRow key={project.id}>
-                    <TableCell className="font-medium">{project.id}</TableCell>
-                    <TableCell>{project.name}</TableCell>
+                    <TableCell className="font-medium">{project.id.substring(0, 8)}</TableCell>
+                    <TableCell>{project.info?.name || "Untitled"}</TableCell>
                     <TableCell>
                       <span
                         className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                          project.status === "Completed"
+                          project.info?.status === "Completed"
                             ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-300"
-                            : project.status === "In Progress"
+                            : project.info?.status === "In Progress"
                             ? "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-300"
                             : "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-300"
                         }`}
                       >
-                        {project.status}
+                        {project.info?.status || "Planning"}
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
-                       {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumSignificantDigits: 3 }).format(project.budget)}
+                       {new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumSignificantDigits: 3 }).format(project.info?.contractValue || 0)}
                     </TableCell>
                   </TableRow>
                 ))}
